@@ -1,0 +1,78 @@
+// Command sandbox-mcp turns a Docker sandbox into an MCP server: a remote
+// Linux execution environment for AI agents over Streamable HTTP.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/boxplane/sandbox-mcp/internal/auth"
+	"github.com/boxplane/sandbox-mcp/internal/config"
+	"github.com/boxplane/sandbox-mcp/internal/sandbox"
+	"github.com/boxplane/sandbox-mcp/internal/tools"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("config", "err", err)
+		os.Exit(1)
+	}
+
+	engine, err := sandbox.New(cfg, logger)
+	if err != nil {
+		logger.Error("engine", "err", err)
+		os.Exit(1)
+	}
+
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "sandbox-mcp",
+		Version: sandbox.Version,
+	}, &mcp.ServerOptions{
+		Instructions: "A full Linux sandbox. Use execute_command (with session_id for a persistent terminal), filesystem tools and artifact tools to work inside it. The default working directory is /workspace.",
+		Logger:       logger,
+	})
+	tools.Register(server, engine)
+
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+		JSONResponse: true, // plain JSON responses instead of SSE streams
+	})
+
+	root := http.NewServeMux()
+	root.Handle("/mcp", auth.Bearer(cfg.Token, logger, mcpHandler))
+	root.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           root,
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	go func() {
+		logger.Info("sandbox-mcp listening", "addr", cfg.Addr, "workspace", cfg.WorkspaceDir, "auth", !cfg.DisableAuth)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+	logger.Info("shutting down")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+}

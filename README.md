@@ -1,0 +1,190 @@
+# Sandbox MCP
+
+Turn a Docker sandbox into an **MCP server**: a remote Linux execution
+environment that any MCP-capable AI agent (Mistral Vibe, Claude, Cursor, …)
+can drive as a second machine over Streamable HTTP.
+
+The agent is the brain; this container is the hands.
+
+```
+Mistral Vibe / any MCP client
+        │  MCP over HTTP (Bearer token)
+        ▼
+┌─────────────────────────────────────┐
+│  Sandbox MCP server (Go, single     │
+│  binary, runs as PID 1)             │
+│                                     │
+│  /workspace   ── agent work area    │
+│  /artifacts   ── in/out files       │
+│  /data        ── audit log          │
+└─────────────────────────────────────┘
+```
+
+## MCP tools (18)
+
+| Group | Tool | What it does |
+|---|---|---|
+| Terminal | `execute_command` | Run a bash command. One-shot, persistent session (`session_id`), or background job (`background: true`) |
+| | `get_command_output` | Status + output of a job/process |
+| | `cancel_command` | Stop a task, or send Ctrl-C to a session |
+| Filesystem | `read_file` | Read a text file (offset/limit) |
+| | `write_file` | Create/overwrite/append a file |
+| | `list_directory` | List a directory |
+| | `search_files` | Glob over names and/or grep-like content search |
+| Process | `start_process` | Long-running process (dev server, watcher) |
+| | `list_processes` | Managed processes with status/runtime |
+| | `stop_process` | Stop a managed process |
+| Package | `install_package` | apt / pip / npm / go / cargo, auto-detected from project files |
+| | `list_packages` | Installed packages (all or per manager) |
+| Artifact | `upload_artifact` | Base64 file into `/artifacts` |
+| | `download_artifact` | Base64 file out of the sandbox |
+| | `list_artifacts` | Artifact listing |
+| System | `get_system_info` | OS, kernel, CPU, memory |
+| | `get_resource_usage` | cgroup-aware memory/CPU/pids/disk |
+| | `get_sandbox_status` | Uptime, sessions, tasks, policy |
+
+Key behaviors:
+
+- **Persistent terminal sessions** — `session_id` reuses an interactive bash
+  on a PTY: `cd`, `export`, shell functions and background state survive
+  across tool calls. Dead shells (`exit`) are recreated transparently.
+- **Async execution** — `background: true` returns a `job_id` immediately;
+  poll `get_command_output`. `start_process` for daemons.
+- **Persistent workspace** — `/workspace`, `/artifacts`, `/data` are Docker
+  volumes: repos, installed packages and audit logs survive restarts.
+- **Security** — Bearer-token auth on every request, command blocklist
+  (regex), output caps, timeouts, container `cap_drop: ALL` + CPU/memory/pid
+  limits, audit log (JSONL) of every command and file write.
+
+## Quick start
+
+```bash
+export SANDBOX_TOKEN=change-me
+docker compose up -d --build     # builds image sandbox-mcp:latest
+curl http://localhost:8080/healthz
+```
+
+Manual smoke test with curl:
+
+```bash
+B=http://localhost:8080/mcp
+T='Authorization: Bearer change-me'
+
+# 1. initialize (save the Mcp-Session-Id response header)
+curl -sD - -X POST $B -H "$T" -H 'Content-Type: application/json' -d '{
+  "jsonrpc":"2.0","id":1,"method":"initialize",
+  "params":{"protocolVersion":"2025-06-18","capabilities":{},
+            "clientInfo":{"name":"curl","version":"1"}}}'
+
+# 2. notifications/initialized (same Mcp-Session-Id header)
+
+# 3. call a tool
+curl -s -X POST $B -H "$T" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{
+  "jsonrpc":"2.0","id":2,"method":"tools/call",
+  "params":{"name":"execute_command","arguments":{"command":"uname -a"}}}'
+```
+
+## Connect Mistral Vibe
+
+Sandbox MCP speaks Streamable HTTP with a static Bearer header, which Vibe
+supports natively. In your Vibe MCP config:
+
+```json
+{
+  "mcpServers": {
+    "sandbox": {
+      "type": "streamable-http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer change-me" }
+    }
+  }
+}
+```
+
+Vibe CLI equivalent:
+
+```bash
+vibe mcp add sandbox --url http://localhost:8080/mcp --transport streamable-http
+```
+
+Remote deployments: put the container behind a TLS-terminating proxy (Caddy,
+nginx, Cloudflare) and point `url` at the public HTTPS endpoint. Do not
+expose the plain-HTTP port directly to the internet.
+
+## Configuration (environment)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SANDBOX_TOKEN` | — (required) | Bearer token for every MCP request |
+| `SANDBOX_ADDR` | `:8080` | HTTP listen address |
+| `SANDBOX_WORKSPACE_DIR` | `/workspace` | Default cwd, home of sessions |
+| `SANDBOX_ARTIFACTS_DIR` | `/artifacts` | Artifact store |
+| `SANDBOX_DATA_DIR` | `/data` | Audit log location |
+| `SANDBOX_DEFAULT_TIMEOUT` | `2m` | Per-command timeout |
+| `SANDBOX_MAX_TIMEOUT` | `15m` | Upper bound on requested timeouts |
+| `SANDBOX_MAX_OUTPUT_BYTES` | `262144` | Output cap per tool call |
+| `SANDBOX_MAX_ARTIFACT_BYTES` | `52428800` | Upload/download cap |
+| `SANDBOX_SESSION_IDLE_TTL` | `30m` | Idle session reaping |
+| `SANDBOX_BLOCKED_COMMANDS` | see below | Comma-separated regex blocklist |
+
+Default blocklist: `shutdown|reboot|halt|poweroff` and `rm -rf /`-style
+destructive root deletions. Override with `SANDBOX_BLOCKED_COMMANDS`.
+
+Docker Compose enforces hard limits: 2 CPUs, 2 GB RAM, 256 pids,
+`cap_drop: ALL` — the root inside the container has **no** capabilities, so
+it can install packages and manage processes but cannot mount, load modules
+or reach the host.
+
+## Repository layout
+
+```
+main.go                     HTTP server, signal handling
+internal/config/            environment config
+internal/auth/               Bearer middleware
+internal/sandbox/engine.go  engine core, policy, audit
+internal/sandbox/terminal.go PTY sessions, marker protocol
+internal/sandbox/task.go     background jobs, managed processes
+internal/sandbox/fsops.go    filesystem + artifact tools
+internal/sandbox/packages.go apt/pip/npm/go/cargo install
+internal/sandbox/system.go   sysinfo, cgroup resource usage, status
+internal/tools/tools.go      18 MCP tool registrations
+Dockerfile                  multi-stage build, ubuntu:24.04 runtime
+docker-compose.yml          limits, volumes, healthcheck
+```
+
+Local run without Docker:
+
+```bash
+SANDBOX_TOKEN=dev SANDBOX_WORKSPACE_DIR=$PWD/tmp/ws \
+  SANDBOX_ARTIFACTS_DIR=$PWD/tmp/art SANDBOX_DATA_DIR=$PWD/tmp/data \
+  go run .
+```
+
+## Design notes
+
+- **Why the server runs inside the sandbox**: the container *is* the Linux
+  machine. The MCP layer (auth, policy, audit) wraps it; no host Docker API
+  is exposed to the agent.
+- **Marker protocol**: commands sent to a PTY session are suffixed with a
+  random `__MCP_DONE_<hex>_rc=<n>_cwd=<path>` marker; the engine reads until
+  the marker, so exit codes and `pwd` travel back with every call. Echo and
+  CR/LF translation are disabled at session init; residual ANSI sequences
+  are stripped.
+- **Timeout handling**: a timed-out session command keeps running; its marker
+  is skipped on the next call so stale output never pollutes results.
+- **Session storage** is in-memory (JSONL audit on disk). SQLite persistence
+  for cross-restart sessions is a roadmap item, as is multi-provider support
+  (remote Linux hosts, cloud sandboxes) via the same tool interface — the
+  Boxplane integration path.
+
+## Roadmap
+
+1. ✅ Phase 1 — Remote execution (terminal, filesystem, auth)
+2. ✅ Phase 2 — Stateful sandbox (persistent sessions, jobs, processes)
+3. ✅ Phase 3 — Artifact management (upload/download/list)
+4. ✅ Phase 4 — Sandbox management (resources, limits, policy, status)
+5. ⬜ Phase 5 — Multi-provider (Docker, local Linux, cloud sandboxes)
+
+## License
+
+MIT

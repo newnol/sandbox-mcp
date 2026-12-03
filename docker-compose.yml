@@ -1,0 +1,40 @@
+# Sandbox MCP — Docker Compose
+#
+#   SANDBOX_TOKEN=change-me docker compose up -d --build
+
+services:
+  sandbox-mcp:
+    build: .
+    image: sandbox-mcp:latest
+    container_name: sandbox-mcp
+    init: true # reap zombies from PTY shells and background jobs
+    ports:
+      - "8080:8080"
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?set SANDBOX_TOKEN in the environment or .env}
+      # SANDBOX_DEFAULT_TIMEOUT: 2m
+      # SANDBOX_MAX_TIMEOUT: 15m
+      # SANDBOX_MAX_OUTPUT_BYTES: "262144"
+      # SANDBOX_SESSION_IDLE_TTL: 30m
+      # SANDBOX_BLOCKED_COMMANDS: "\\b(shutdown|reboot|halt|poweroff)\\b,\\brm\\s+(-[a-zA-Z]+\\s+)*/(\\s|$)"
+    volumes:
+      - sandbox-workspace:/workspace
+      - sandbox-artifacts:/artifacts
+      - sandbox-data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+          pids: 256
+    cap_drop:
+      - ALL
+    # Root inside the container is a neutered root (no capabilities at all),
+    # which keeps the agent able to install packages and manage processes
+    # while the container boundary stays intact.
+    restart: unless-stopped
+
+volumes:
+  sandbox-workspace:
+  sandbox-artifacts:
+  sandbox-data:

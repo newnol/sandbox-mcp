@@ -1,0 +1,113 @@
+// Package sandbox implements the execution engine behind the Sandbox MCP
+// server: persistent terminal sessions, async jobs, managed processes,
+// filesystem operations, artifacts, packages and system introspection.
+package sandbox
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/boxplane/sandbox-mcp/internal/config"
+)
+
+// Version is the Sandbox MCP server version.
+const Version = "0.1.0"
+
+// Engine is the core of the sandbox. All MCP tools delegate to it.
+type Engine struct {
+	cfg    *config.Config
+	logger *slog.Logger
+	start  time.Time
+
+	mu       sync.Mutex
+	sessions map[string]*Session
+	tasks    map[string]*Task
+
+	auditMu   sync.Mutex
+	auditFile *os.File
+
+	blocked []*regexp.Regexp
+}
+
+// New creates an Engine, prepares its directories and compiles the policy.
+func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
+	e := &Engine{
+		cfg:      cfg,
+		logger:   logger,
+		start:    time.Now(),
+		sessions: make(map[string]*Session),
+		tasks:    make(map[string]*Task),
+	}
+	for _, dir := range []string{cfg.WorkspaceDir, cfg.ArtifactsDir, cfg.DataDir, e.UploadsDir(), e.TaskOutputDir()} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create %s: %w", dir, err)
+		}
+	}
+	auditPath := filepath.Join(cfg.DataDir, "audit.jsonl")
+	f, err := os.OpenFile(auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open audit log: %w", err)
+	}
+	e.auditFile = f
+	for _, p := range cfg.BlockedPatterns {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, fmt.Errorf("blocked command pattern %q: %w", p, err)
+		}
+		e.blocked = append(e.blocked, re)
+	}
+	go e.sessionReaper()
+	return e, nil
+}
+
+// Config exposes the engine configuration (read-only use).
+func (e *Engine) Config() *config.Config { return e.cfg }
+
+// Uptime returns how long the sandbox has been running.
+func (e *Engine) Uptime() time.Duration { return time.Since(e.start) }
+
+// Audit writes a structured audit record to the audit JSONL file and the app log.
+func (e *Engine) Audit(action string, detail map[string]any) {
+	rec := map[string]any{
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+		"action": action,
+	}
+	for k, v := range detail {
+		rec[k] = v
+	}
+	line, err := jsonMarshal(rec)
+	if err != nil {
+		e.logger.Error("audit marshal", "err", err)
+		return
+	}
+	e.auditMu.Lock()
+	defer e.auditMu.Unlock()
+	if _, err := e.auditFile.Write(append(line, '\n')); err != nil {
+		e.logger.Error("audit write", "err", err)
+	}
+	e.logger.Info("audit", "action", action, "detail", detail)
+}
+
+// CheckPolicy returns an error when the command matches a blocked pattern.
+func (e *Engine) CheckPolicy(command string) error {
+	for _, re := range e.blocked {
+		if re.MatchString(command) {
+			return fmt.Errorf("command rejected by sandbox policy (matches pattern %q)", re.String())
+		}
+	}
+	return nil
+}
+
+// truncateBytes trims b to at most max bytes from the end and reports whether
+// it trimmed anything.
+func truncateBytes(b []byte, max int64) ([]byte, bool) {
+	if int64(len(b)) <= max {
+		return b, false
+	}
+	return b[int64(len(b))-max:], true
+}
