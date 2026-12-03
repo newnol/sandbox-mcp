@@ -52,17 +52,67 @@ Key behaviors:
   poll `get_command_output`. `start_process` for daemons.
 - **Persistent workspace** — `/workspace`, `/artifacts`, `/data` are Docker
   volumes: repos, installed packages and audit logs survive restarts.
-- **Security** — Bearer-token auth on every request, command blocklist
-  (regex), output caps, timeouts, container `cap_drop: ALL` + CPU/memory/pid
-  limits, audit log (JSONL) of every command and file write.
+- **Security** — Bearer-token auth on every request, rate limiting of failed
+  attempts (10/min/IP), command blocklist, output caps, timeouts, container
+  `cap_drop: ALL` + CPU/memory/pid limits, audit log (JSONL, rotated at
+  10 MB) of every command and file write.
+
+### Tool cheatsheet
+
+```jsonc
+// one-shot command
+{"name":"execute_command","arguments":{"command":"uname -a"}}
+
+// persistent session (cwd + env survive across calls)
+{"name":"execute_command","arguments":{"command":"cd app && export MODE=dev && npm test","session_id":"build"}}
+
+// long task as a background job, then poll
+{"name":"execute_command","arguments":{"command":"make build","background":true}}   // -> {"job_id":"job-…"}
+{"name":"get_command_output","arguments":{"task_id":"job-…"}}
+
+// dev server as a managed process
+{"name":"start_process","arguments":{"command":"npm run dev"}}
+{"name":"stop_process","arguments":{"task_id":"proc-…"}}
+
+// files
+{"name":"write_file","arguments":{"path":"app/main.py","content":"print('hi')\n"}}
+{"name":"read_file","arguments":{"path":"app/main.py"}}
+{"name":"search_files","arguments":{"pattern":"*.py","path":"/workspace/app"}}
+{"name":"search_files","arguments":{"content_pattern":"TODO"}}
+
+// packages: manager auto-detected (package.json → npm, requirements.txt → pip, go.mod → go, else apt)
+{"name":"install_package","arguments":{"packages":["ripgrep"]}}
+
+// artifacts (base64 in/out)
+{"name":"upload_artifact","arguments":{"name":"notes.md","content_base64":"…"}}
+{"name":"download_artifact","arguments":{"path":"uploads/notes.md"}}
+```
 
 ## Quick start
 
+One command (clones, generates a random token, builds, starts, and prints
+the exact command to connect your agent):
+
 ```bash
-export SANDBOX_TOKEN=change-me
-docker compose up -d --build     # builds image sandbox-mcp:latest
-curl http://localhost:8080/healthz
+git clone https://github.com/newnol/sandbox-mcp && cd sandbox-mcp && ./install.sh
 ```
+
+`install.sh` ends with a ready-to-copy line like:
+
+```
+vibe mcp add sandbox --url http://localhost:8080/mcp \
+  --transport streamable-http --header "Authorization=Bearer <your-token>"
+```
+
+Prefer manual steps?
+
+```bash
+cp .env.example .env        # then set SANDBOX_TOKEN
+docker compose up -d --build
+curl http://localhost:8080/healthz   # {"status":"ok"}
+```
+
+Day-to-day: `make up` · `make down` · `make logs` · `make status` · `make smoke`
 
 Manual smoke test with curl:
 
@@ -84,10 +134,20 @@ curl -s -X POST $B -H "$T" -H "Mcp-Session-Id: $SID" -H 'Content-Type: applicati
   "params":{"name":"execute_command","arguments":{"command":"uname -a"}}}'
 ```
 
-## Connect Mistral Vibe
+## Connect an AI agent
 
-Sandbox MCP speaks Streamable HTTP with a static Bearer header, which Vibe
-supports natively. In your Vibe MCP config:
+The server speaks **Streamable HTTP** with a static Bearer header. Endpoint:
+`http://localhost:8080/mcp` (behind TLS for remote use).
+
+| Client | How |
+|---|---|
+| **Mistral Vibe (CLI)** | `vibe mcp add sandbox --url http://localhost:8080/mcp --transport streamable-http --header "Authorization=Bearer <token>"` |
+| **Mistral Vibe (config)** | JSON block below |
+| **Claude Code** | `claude mcp add --transport http sandbox http://localhost:8080/mcp --header "Authorization: Bearer <token>"` |
+| **Cursor / generic MCP config** | Same URL + header in the client's `mcp.json` / server settings |
+| **curl** | Smoke test above |
+
+Vibe config file form:
 
 ```json
 {
@@ -95,16 +155,10 @@ supports natively. In your Vibe MCP config:
     "sandbox": {
       "type": "streamable-http",
       "url": "http://localhost:8080/mcp",
-      "headers": { "Authorization": "Bearer change-me" }
+      "headers": { "Authorization": "Bearer <token>" }
     }
   }
 }
-```
-
-Vibe CLI equivalent:
-
-```bash
-vibe mcp add sandbox --url http://localhost:8080/mcp --transport streamable-http
 ```
 
 Remote deployments: put the container behind a TLS-terminating proxy (Caddy,
@@ -130,10 +184,20 @@ expose the plain-HTTP port directly to the internet.
 Default blocklist: `shutdown|reboot|halt|poweroff` and `rm -rf /`-style
 destructive root deletions. Override with `SANDBOX_BLOCKED_COMMANDS`.
 
-Docker Compose enforces hard limits: 2 CPUs, 2 GB RAM, 256 pids,
-`cap_drop: ALL` — the root inside the container has **no** capabilities, so
-it can install packages and manage processes but cannot mount, load modules
-or reach the host.
+## Security model
+
+- **Who can connect**: anyone holding `SANDBOX_TOKEN`. The token is a full
+  grant: everything inside the container is reachable on purpose — that is
+  the product. Failed auth attempts are rate-limited to 10 per minute per IP.
+- **The real boundary is the container**: `cap_drop: ALL` leaves even root
+  inside with no capabilities (no mounts, no host access), plus 2 CPU / 2 GB
+  / 256 pids limits and an `init` reaper. The command blocklist is a
+  convenience layer, not the isolation mechanism — a regex denylist on shell
+  text can always be bypassed, so treat it as hygiene, not enforcement.
+- **Audit trail**: every command, file write, install and artifact transfer
+  is appended to `/data/audit.jsonl` (rotated at 10 MB).
+- **Token hygiene**: keep `SANDBOX_TOKEN` out of git (`.env` is gitignored),
+  and use TLS + a proxy for anything beyond localhost.
 
 ## Repository layout
 
