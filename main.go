@@ -43,8 +43,13 @@ func main() {
 	})
 	tools.Register(server, engine)
 
+	// Stateless: no Mcp-Session-Id tracking, no hanging GET stream. Every
+	// request is self-contained, which is the most client- and proxy-friendly
+	// mode: sandbox state lives in the engine (session_id tool argument),
+	// not in the MCP transport session. Stateless servers answer GET with
+	// 405, per spec, so proxies that dislike long-lived SSE streams are fine.
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
-		JSONResponse: true, // plain JSON responses instead of SSE streams
+		Stateless: true,
 	})
 
 	root := http.NewServeMux()
