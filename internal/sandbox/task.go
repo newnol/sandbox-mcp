@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// maxFinishedTasks caps how many finished job records (with their tail
+// buffers) are kept around for later get_command_output calls.
+const maxFinishedTasks = 200
+
 // TaskKind distinguishes async jobs from long-running managed processes.
 type TaskKind string
 
@@ -242,6 +246,26 @@ func (e *Engine) startTask(kind TaskKind, command, cwd string, env []string, tim
 	}
 	e.mu.Lock()
 	e.tasks[id] = t
+	// Prune old finished tasks so the map and their output buffers do not
+	// grow without bound over the server's lifetime.
+	if len(e.tasks) > maxFinishedTasks {
+		oldest := time.Now()
+		var oldestID string
+		for tid, tt := range e.tasks {
+			if tt.Kind == KindJob && tt.Status != StatusRunning {
+				tt.mu.Lock()
+				ended := tt.Ended
+				tt.mu.Unlock()
+				if ended != nil && ended.Before(oldest) {
+					oldest = *ended
+					oldestID = tid
+				}
+			}
+		}
+		if oldestID != "" {
+			delete(e.tasks, oldestID)
+		}
+	}
 	e.mu.Unlock()
 
 	go func() {
@@ -323,23 +347,24 @@ func (e *Engine) task(id string) (*Task, bool) {
 	return t, ok
 }
 
-// CancelTask stops a running job or process (SIGTERM to the group, then KILL).
+// CancelTask stops a running job or process (SIGKILL to its process group).
 func (e *Engine) CancelTask(id string) (TaskInfo, error) {
 	t, ok := e.task(id)
 	if !ok {
 		return TaskInfo{}, fmt.Errorf("unknown task id %q", id)
 	}
 	t.mu.Lock()
-	running := t.Status == StatusRunning
-	t.mu.Unlock()
-	if !running {
+	if t.Status != StatusRunning {
+		t.mu.Unlock()
 		return t.info(), nil
 	}
+	// Cancel and kill the process group while holding the task lock, so a
+	// concurrently finishing Wait goroutine cannot leave a stale pid that a
+	// recycled process might own.
 	t.cancel() // SIGKILL via exec.CommandContext on ctx cancel
 	if t.cmd.Process != nil && t.cmd.Process.Pid > 0 {
 		_ = syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL)
 	}
-	t.mu.Lock()
 	t.Status = StatusCancelled
 	t.mu.Unlock()
 	e.Audit("cancel_task", map[string]any{"id": id})

@@ -71,6 +71,9 @@ func (e *Engine) Config() *config.Config { return e.cfg }
 // Uptime returns how long the sandbox has been running.
 func (e *Engine) Uptime() time.Duration { return time.Since(e.start) }
 
+// auditMaxBytes is the size at which the audit log is rotated.
+const auditMaxBytes = 10 * 1024 * 1024
+
 // Audit writes a structured audit record to the audit JSONL file and the app log.
 func (e *Engine) Audit(action string, detail map[string]any) {
 	rec := map[string]any{
@@ -87,6 +90,18 @@ func (e *Engine) Audit(action string, detail map[string]any) {
 	}
 	e.auditMu.Lock()
 	defer e.auditMu.Unlock()
+	// Rotate before the log grows without bound: keep one previous file.
+	if st, err := e.auditFile.Stat(); err == nil && st.Size() >= auditMaxBytes {
+		_ = e.auditFile.Close()
+		path := filepath.Join(e.cfg.DataDir, "audit.jsonl")
+		_ = os.Rename(path, path+".1")
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			e.logger.Error("audit rotate", "err", err)
+			return
+		}
+		e.auditFile = f
+	}
 	if _, err := e.auditFile.Write(append(line, '\n')); err != nil {
 		e.logger.Error("audit write", "err", err)
 	}

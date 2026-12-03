@@ -83,22 +83,27 @@ func (e *Engine) InstallPackage(manager string, packages []string, cwd string) (
 	if err != nil {
 		return nil, err
 	}
-	var cmd *exec.Cmd
+	var script string
 	switch m {
 	case "apt":
-		cmd = exec.Command("bash", "-c",
-			"apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "+shellJoin(packages))
+		script = "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq " + shellJoin(packages)
 	case "apk":
-		cmd = exec.Command("bash", "-c", "apk add --no-cache "+shellJoin(packages))
+		script = "apk add --no-cache " + shellJoin(packages)
 	case "pip":
-		cmd = exec.Command("bash", "-c", "pip3 install --no-cache-dir --break-system-packages "+shellJoin(packages))
+		script = "pip3 install --no-cache-dir --break-system-packages " + shellJoin(packages)
 	case "npm":
-		cmd = exec.Command("bash", "-c", "npm install "+shellJoin(packages))
+		script = "npm install " + shellJoin(packages)
 	case "go":
-		cmd = exec.Command("bash", "-c", "go get "+shellJoin(packages))
+		script = "go get " + shellJoin(packages)
 	case "cargo":
-		cmd = exec.Command("bash", "-c", "cargo add "+shellJoin(packages))
+		script = "cargo add " + shellJoin(packages)
 	}
+	// The composed command goes through the same policy gate as
+	// execute_command, so install_package cannot be used to bypass it.
+	if err := e.CheckPolicy(script); err != nil {
+		return nil, err
+	}
+	var cmd *exec.Cmd = exec.Command("bash", "-c", script)
 	if cwd == "" {
 		cwd = e.cfg.WorkspaceDir
 	}
@@ -186,12 +191,15 @@ func shellJoin(pkgs []string) string {
 	return strings.Join(quoted, " ")
 }
 
-// safeName reports whether p is a plainly safe package name.
+// safeName reports whether p is a plainly safe package name. Only characters
+// that cannot act as shell metacharacters pass; everything else is quoted by
+// shellJoin. Deliberately excluded: * = < > ; & | ( ) $ ` ! ~ which bash would
+// interpret even inside an unquoted word.
 func safeName(p string) bool {
 	for _, r := range p {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '.' || r == '-' || r == '_' || r == '+' || r == '/' || r == '@' || r == ':' || r == '*' || r == '=' || r == '<' || r == '>':
+		case r == '.' || r == '-' || r == '_' || r == '+' || r == '/' || r == '@' || r == ':':
 		default:
 			return false
 		}
