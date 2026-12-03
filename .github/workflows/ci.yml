@@ -75,7 +75,8 @@ jobs:
     steps:
       - name: Run container and probe MCP endpoint
         env:
-          IMAGE: ghcr.io/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          # Matches metadata-action's type=sha tag format: sha-<7 chars>.
+          IMAGE: ghcr.io/${{ env.IMAGE_NAME }}:sha-${GITHUB_SHA:0:7}
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
           docker run -d --name sandbox-mcp -p 8080:8080 \
