@@ -28,8 +28,10 @@ type Engine struct {
 	sessions map[string]*Session
 	tasks    map[string]*Task
 
-	auditMu   sync.Mutex
-	auditFile *os.File
+	auditMu    sync.Mutex
+	auditFile  *os.File
+	requestsMu sync.Mutex
+	requestsFile *os.File
 
 	blocked []*regexp.Regexp
 }
@@ -54,6 +56,12 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 		return nil, fmt.Errorf("open audit log: %w", err)
 	}
 	e.auditFile = f
+	reqPath := filepath.Join(cfg.DataDir, "requests.jsonl")
+	rf, err := os.OpenFile(reqPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open request log: %w", err)
+	}
+	e.requestsFile = rf
 	for _, p := range cfg.BlockedPatterns {
 		re, err := regexp.Compile(p)
 		if err != nil {
@@ -106,6 +114,36 @@ func (e *Engine) Audit(action string, detail map[string]any) {
 		e.logger.Error("audit write", "err", err)
 	}
 	e.logger.Info("audit", "action", action, "detail", detail)
+}
+
+// LogRequest records every MCP HTTP request (remote, JSON-RPC method,
+// response status) to /data/requests.jsonl — the diagnostic trail for
+// "which calls actually reached the sandbox".
+func (e *Engine) LogRequest(remote, rpcMethod string, status int) {
+	rec := map[string]any{
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+		"remote": remote,
+		"method": rpcMethod,
+		"status": status,
+	}
+	line, err := jsonMarshal(rec)
+	if err != nil {
+		return
+	}
+	e.requestsMu.Lock()
+	defer e.requestsMu.Unlock()
+	if st, err := e.requestsFile.Stat(); err == nil && st.Size() >= auditMaxBytes {
+		_ = e.requestsFile.Close()
+		path := filepath.Join(e.cfg.DataDir, "requests.jsonl")
+		_ = os.Rename(path, path+".1")
+		nf, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			e.requestsFile = nil
+			return
+		}
+		e.requestsFile = nf
+	}
+	_, _ = e.requestsFile.Write(append(line, '\n'))
 }
 
 // CheckPolicy returns an error when the command matches a blocked pattern.
