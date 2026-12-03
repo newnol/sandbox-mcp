@@ -86,7 +86,10 @@ func (e *Engine) InstallPackage(manager string, packages []string, cwd string) (
 	var script string
 	switch m {
 	case "apt":
-		script = "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq " + shellJoin(packages)
+		// Self-heal first: a previous install interrupted mid-configure
+		// leaves packages half-configured and every later apt command
+		// exits 100 until `dpkg --configure -a` runs.
+		script = "dpkg --configure -a >/dev/null 2>&1; apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq " + shellJoin(packages)
 	case "apk":
 		script = "apk add --no-cache " + shellJoin(packages)
 	case "pip":

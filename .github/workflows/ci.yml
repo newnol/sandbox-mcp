@@ -26,6 +26,8 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go build ./...
+      - name: go test ./...
+        run: go test ./... -count=1 -timeout 5m
 
   docker:
     name: build & push image
@@ -81,7 +83,10 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
           # Matches metadata-action's type=sha tag format: sha-<7 chars>.
           IMAGE="ghcr.io/${IMAGE_NAME,,}:sha-${GITHUB_SHA:0:7}"
-          docker run -d --name sandbox-mcp -p 8080:8080 \
+          # Run with all capabilities dropped — the same neutered-root
+          # environment the production sandbox runs in, so apt regressions
+          # (dpkg-statoverride / half-configured packages) surface here.
+          docker run -d --name sandbox-mcp -p 8080:8080 --cap-drop ALL \
             -e SANDBOX_TOKEN=ci-smoke-token "$IMAGE"
           for i in $(seq 1 30); do
             curl -fsS http://localhost:8080/healthz && break
@@ -98,3 +103,14 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/mcp \
             -H "Authorization: Bearer wrong" -H "Content-Type: application/json" -d '{}')
           [ "$code" = "401" ] && echo "auth gate OK"
+          echo "== tools/list must expose 18 tools =="
+          curl -s -X POST http://localhost:8080/mcp \
+            -H "Authorization: Bearer ci-smoke-token" -H "Content-Type: application/json" \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | grep -o '"name":"[a-z_]*"' | wc -l | grep -qx 18 && echo "18 tools OK"
+          echo "== install_package under cap_drop ALL (dbus/statoverride regression) =="
+          curl -s -X POST http://localhost:8080/mcp \
+            -H "Authorization: Bearer ci-smoke-token" -H "Content-Type: application/json" \
+            -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"install_package","arguments":{"packages":["tree"]}}}' \
+            | tee /tmp/install.json | grep -q '"manager":"apt"' || { cat /tmp/install.json; exit 1; }
+          docker exec sandbox-mcp which tree && echo "apt install under neutered root OK"

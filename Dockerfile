@@ -13,11 +13,16 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sandbox-mcp .
 FROM ubuntu:24.04
 
 # Common agent tooling so the sandbox is useful out of the box.
+# dbus is pre-installed ON PURPOSE: when a runtime `apt install` pulls it in
+# for the first time inside a capability-less container, its postinst tries
+# dpkg-statoverride and fails (Operation not permitted), leaving the package
+# half-configured and breaking every later apt command. Installing and
+# configuring it here, at build time with full capabilities, prevents that.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bash ca-certificates curl wget git openssh-client \
         python3 python3-pip nodejs npm \
         ripgrep jq zip unzip tar xz-utils less procps \
-        build-essential pkg-config \
+        build-essential pkg-config dbus \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/sandbox-mcp /usr/local/bin/sandbox-mcp

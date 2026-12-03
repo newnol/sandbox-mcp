@@ -3,15 +3,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"regexp"
 	"syscall"
 	"time"
 
@@ -37,6 +34,32 @@ func main() {
 		os.Exit(1)
 	}
 
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           newRootHandler(cfg, engine, logger),
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	go func() {
+		logger.Info("sandbox-mcp listening", "addr", cfg.Addr, "workspace", cfg.WorkspaceDir, "auth", !cfg.DisableAuth)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+	logger.Info("shutting down")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+}
+
+// newRootHandler wires the full HTTP surface: /mcp (request log → auth →
+// MCP) and /healthz. Split from main for testability.
+func newRootHandler(cfg *config.Config, engine *sandbox.Engine, logger *slog.Logger) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "sandbox-mcp",
 		Version: sandbox.Version,
@@ -62,60 +85,5 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-
-	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           root,
-		ReadHeaderTimeout: 15 * time.Second,
-	}
-
-	go func() {
-		logger.Info("sandbox-mcp listening", "addr", cfg.Addr, "workspace", cfg.WorkspaceDir, "auth", !cfg.DisableAuth)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("http server", "err", err)
-			os.Exit(1)
-		}
-	}()
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
-	logger.Info("shutting down")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
-}
-
-// rpcMethodRe extracts the JSON-RPC method name from the head of a request
-// body (enough for diagnostics; no full unmarshal of large tool payloads).
-var rpcMethodRe = regexp.MustCompile(`"method"\s*:\s*"([a-zA-Z_/]+)"`)
-
-// statusRecorder captures the response status for request logging.
-type statusRecorder struct {
-	http.ResponseWriter
-	code int
-}
-
-func (r *statusRecorder) WriteHeader(code int) {
-	r.code = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-// requestLogger peeks at the JSON-RPC method of each MCP request and records
-// remote, method and response status in the sandbox request log.
-func requestLogger(engine *sandbox.Engine, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method := ""
-		if r.Body != nil {
-			head := make([]byte, 4096)
-			n, _ := io.ReadFull(r.Body, head)
-			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(head[:n]), r.Body))
-			if m := rpcMethodRe.FindSubmatch(head[:n]); m != nil {
-				method = string(m[1])
-			}
-		}
-		rec := &statusRecorder{ResponseWriter: w, code: 200}
-		next.ServeHTTP(rec, r)
-		engine.LogRequest(r.RemoteAddr, method, rec.code)
-	})
+	return root
 }

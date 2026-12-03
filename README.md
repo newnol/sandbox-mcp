@@ -219,19 +219,40 @@ destructive root deletions. Override with `SANDBOX_BLOCKED_COMMANDS`.
 ## Repository layout
 
 ```
-main.go                     HTTP server, signal handling
+main.go + http.go           HTTP server, request log, testable handler wiring
 internal/config/            environment config
-internal/auth/               Bearer middleware
-internal/sandbox/engine.go  engine core, policy, audit
+internal/auth/               Bearer middleware + per-IP rate limiting
+internal/sandbox/engine.go  engine core, policy, audit + request logs
 internal/sandbox/terminal.go PTY sessions, marker protocol
 internal/sandbox/task.go     background jobs, managed processes
 internal/sandbox/fsops.go    filesystem + artifact tools
-internal/sandbox/packages.go apt/pip/npm/go/cargo install
+internal/sandbox/packages.go  apt/pip/npm/go/cargo install
 internal/sandbox/system.go   sysinfo, cgroup resource usage, status
 internal/tools/tools.go      18 MCP tool registrations
 Dockerfile                  multi-stage build, ubuntu:24.04 runtime
 docker-compose.yml          limits, volumes, healthcheck
 ```
+
+## Testing
+
+```bash
+go test ./...                      # unit + full MCP integration (SDK client over HTTP)
+go test ./... -race -count=2        # what CI runs
+docker run --rm -v "$PWD":/src -w /src golang:1.26-bookworm go test ./...   # incl. PTY session tests (linux)
+```
+
+Coverage: marker protocol parsing, ANSI stripping, policy blocklist,
+shell-quoting/injection matrix (CWE-78 regression), filesystem + artifact
+traversal, background-job lifecycle and cancellation, the `cmd.Wait` vs
+output-drain race, PTY session persistence/recreation (linux), auth
+middleware and rate limiting, config defaults — plus an end-to-end MCP
+bootstrap (initialize → tools/list → tools/call) with the official SDK
+client, which is exactly what every MCP connector does.
+
+CI additionally smoke-tests the published image in a `--cap-drop ALL`
+container: handshake, 18 tools, auth gate, and an `install_package` run —
+the neutered-root environment where dpkg postinst quirks (the dbus
+statoverride failure) surface before users hit them.
 
 Local run without Docker:
 

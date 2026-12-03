@@ -268,6 +268,9 @@ func (e *Engine) startTask(kind TaskKind, command, cwd string, env []string, tim
 	}
 	e.mu.Unlock()
 
+	// Drain the pipe fully BEFORE calling Wait (the exec package documents
+	// that Wait must not be called before all reads complete), then finalize
+	// the status — so a finished task never exposes incomplete output.
 	go func() {
 		buf := make([]byte, 16*1024)
 		for {
@@ -279,10 +282,7 @@ func (e *Engine) startTask(kind TaskKind, command, cwd string, env []string, tim
 				break
 			}
 		}
-	}()
-
-	go func() {
-		err := cmd.Wait()
+		waitErr := cmd.Wait()
 		cancel()
 		t.mu.Lock()
 		now := time.Now()
@@ -292,7 +292,7 @@ func (e *Engine) startTask(kind TaskKind, command, cwd string, env []string, tim
 			// already recorded by CancelTask
 		case ctx.Err() == context.DeadlineExceeded:
 			t.Status = StatusTimeout
-		case err != nil:
+		case waitErr != nil:
 			t.Status = StatusFailed
 		default:
 			t.Status = StatusSucceeded

@@ -232,6 +232,19 @@ type ExecResult struct {
 
 // ExecInSession runs a command inside a persistent session and waits for it.
 func (e *Engine) ExecInSession(s *Session, command string, timeout time.Duration) (*ExecResult, error) {
+	// Self-heal: if this session's shell died (e.g. a previous call ran
+	// `exit`), GetSession replaces it with a fresh one under the same id.
+	s.mu.Lock()
+	dead := s.dead
+	s.mu.Unlock()
+	if dead {
+		ns, err := e.GetSession(s.ID)
+		if err != nil {
+			return nil, err
+		}
+		s = ns
+	}
+
 	markerHex := make([]byte, 8)
 	if _, err := rand.Read(markerHex); err != nil {
 		return nil, err
