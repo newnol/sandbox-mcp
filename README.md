@@ -90,8 +90,25 @@ Key behaviors:
 
 ## Quick start
 
-One command (clones, generates a random token, builds, starts, and prints
-the exact command to connect your agent):
+**Option A — prebuilt image (fastest, no clone needed):**
+
+```bash
+docker run -d --name sandbox-mcp -p 8080:8080 \
+  -e SANDBOX_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n') \
+  -v sandbox-workspace:/workspace \
+  -v sandbox-artifacts:/artifacts \
+  -v sandbox-data:/data \
+  ghcr.io/newnol/sandbox-mcp:latest
+```
+
+The token is printed by:
+
+```bash
+docker inspect sandbox-mcp --format '{{range .Config.Env}}{{println .}}{{end}}' | grep SANDBOX_TOKEN
+```
+
+**Option B — from source, one command** (clones, generates a random token,
+builds, starts, and prints the exact command to connect your agent):
 
 ```bash
 git clone https://github.com/newnol/sandbox-mcp && cd sandbox-mcp && ./install.sh
