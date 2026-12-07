@@ -1,58 +1,56 @@
 #!/usr/bin/env bash
-# Sandbox MCP — one-command local setup.
-#
-#   git clone https://github.com/newnol/sandbox-mcp && cd sandbox-mcp && ./install.sh
-#
-# Generates a random SANDBOX_TOKEN (if .env is missing), builds and starts the
-# container, waits for it to become healthy, and prints the exact command to
-# connect Mistral Vibe (plus a curl smoke test).
+# Run with bash; --build is used by install-source.sh.
 set -euo pipefail
-cd "$(dirname "$0")"
 
-say() { printf '\033[1;36m▸\033[0m %s\n' "$*"; }
-
-if ! command -v docker >/dev/null; then
-  echo "error: docker is required (https://docs.docker.com/get-docker/)" >&2
-  exit 1
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+command -v docker >/dev/null || fail 'Docker is required: https://docs.docker.com/get-docker/'
+command -v curl >/dev/null || fail 'curl is required'
+command -v od >/dev/null || fail 'od is required'
+docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable or permission was denied'
+mode=${1:-image}
+case "$mode" in image|--build) ;; *) fail 'Usage: bash install.sh [--build]' ;; esac
+name=${SANDBOX_CONTAINER_NAME:-sandbox-mcp}
+port=${SANDBOX_PORT:-8080}
+[[ "$port" =~ ^[0-9]+$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || fail 'SANDBOX_PORT must be between 1 and 65535'
+if docker inspect "$name" >/dev/null 2>&1; then
+  fail "Container '$name' already exists. Inspect it with docker ps -a; remove it explicitly before reinstalling. Volumes are preserved."
 fi
-
-# 1. Token: reuse .env if present, otherwise generate one.
-if [ ! -f .env ]; then
-  TOKEN="$(docker run --rm alpine:latest head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')" \
-    || TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  printf 'SANDBOX_TOKEN=%s\n' "$TOKEN" > .env
-  say "Generated .env with a random SANDBOX_TOKEN."
+state_dir=${SANDBOX_STATE_DIR:-"$HOME/.sandbox-mcp"}
+mkdir -p "$state_dir"
+chmod 700 "$state_dir"
+token_file="$state_dir/token"
+umask 077
+if [ ! -e "$token_file" ]; then
+  token=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  [ "${#token}" -eq 64 ] || fail 'Could not generate a secure token'
+  (set -o noclobber; printf '%s\n' "$token" > "$token_file") || fail 'Could not create token file'
+fi
+[ -f "$token_file" ] || fail 'Token path is not a regular file'
+chmod 600 "$token_file"
+IFS= read -r token < "$token_file" || [ -n "$token" ]
+[[ "$token" =~ ^[a-f0-9]{64}$ ]] || fail "Invalid token in $token_file; move it aside to generate a new token"
+image=${SANDBOX_IMAGE:-ghcr.io/newnol/sandbox-mcp:latest}
+if [ "$mode" = --build ]; then
+  [ -f Dockerfile ] || fail 'Run --build from the repository root'
+  image=sandbox-mcp:local
+  docker build -t "$image" .
 else
-  say "Reusing existing .env."
+  docker pull "$image"
 fi
-
-# shellcheck disable=SC1091
-. ./.env
-: "${SANDBOX_TOKEN:?SANDBOX_TOKEN missing in .env}"
-
-# 2. Build and start.
-say "Building and starting the sandbox (first build takes a few minutes)…"
-docker compose up -d --build
-
-# 3. Wait for health.
-say "Waiting for the server…"
-for i in $(seq 1 30); do
-  if curl -fsS http://localhost:8080/healthz >/dev/null 2>&1; then
-    break
+printf 'Starting %s on 127.0.0.1:%s...\n' "$name" "$port"
+docker run -d --name "$name" --init --restart unless-stopped \
+  --cap-drop ALL --cpus 2 --memory 2g --pids-limit 256 \
+  -p "127.0.0.1:${port}:8080" -e "SANDBOX_TOKEN=$token" \
+  -v sandbox-workspace:/workspace -v sandbox-artifacts:/artifacts -v sandbox-data:/data \
+  "$image" >/dev/null
+for ((i=0; i<30; i++)); do
+  if curl --max-time 2 -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
+    printf '\nReady: http://127.0.0.1:%s/mcp\nToken file: %s\n' "$port" "$token_file"
+    printf 'Show token: cat "%s"\n' "$token_file"
+    printf 'Logs: docker logs -f %s\nStop: docker stop %s\nStart: docker start %s\n' "$name" "$name" "$name"
+    exit 0
   fi
-  [ "$i" = 30 ] && { echo "error: server did not become healthy" >&2; docker compose logs --tail 30; exit 1; }
   sleep 2
 done
-
-echo
-printf '\033[1;32m✔ Sandbox MCP is running at http://localhost:8080\033[0m\n\n'
-printf 'Connect Mistral Vibe — copy this one command:\n\n'
-printf '  \033[1mvibe mcp add sandbox --url http://localhost:8080/mcp --transport streamable-http --header "Authorization=Bearer %s"\033[0m\n\n' "$SANDBOX_TOKEN"
-printf 'Or any MCP client that speaks Streamable HTTP:\n\n'
-printf '  URL:     http://localhost:8080/mcp\n'
-printf '  Header:  Authorization: Bearer %s\n\n' "$SANDBOX_TOKEN"
-printf 'Smoke test:\n\n'
-printf '  curl -s -X POST http://localhost:8080/mcp \\\n'
-printf '    -H "Authorization: Bearer %s" -H "Content-Type: application/json" \\\n' "$SANDBOX_TOKEN"
-printf '    -d %s\n\n' "'{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}'"
-printf 'Stop any time with:  docker compose down\n'
+printf 'Server did not become healthy; inspect: docker logs %s\n' "$name" >&2
+exit 1
