@@ -8,4 +8,4 @@ For remote access, use a private authenticated tunnel or HTTPS reverse proxy wit
 
 `/data/audit.jsonl` and `/data/requests.jsonl` may contain sensitive command, path, request or operational details; restrict access and apply retention policies. The `/data` volume persists across container replacement. Files outside the three named volumes and in-memory shell sessions are not guaranteed to persist. Do not assume a specific completeness guarantee for auditing.
 
-To report a potential vulnerability, use [GitHub private vulnerability reporting](https://github.com/newnol/sandbox-mcp/security) if enabled. If it is unavailable, contact the maintainer privately through a verified channel before opening a public issue. Do not publish credentials or exploitable details in public issues.
+To report a potential vulnerability, use [GitHub private vulnerability reporting](https://github.com/newnol/sandbox-mcp-bridge/security) if enabled. If it is unavailable, contact the maintainer privately through a verified channel before opening a public issue. Do not publish credentials or exploitable details in public issues.

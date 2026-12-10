@@ -1,8 +1,8 @@
-# Sandbox MCP
+# Sandbox MCP Bridge
 
-**Give an MCP client a Linux workspace it can operate over Streamable HTTP.** Sandbox MCP runs a Go MCP server inside a Docker container and exposes tools for commands, files, processes, packages, artifacts, and resource inspection.
+**Connect an MCP client to a dedicated Linux workspace over Streamable HTTP.** Sandbox MCP Bridge exposes commands, files, processes, packages, artifacts, and resource information inside that workspace. The bundled Docker image makes getting started easy; Docker or the surrounding VM provides the isolation.
 
-[![CI](https://github.com/newnol/sandbox-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/newnol/sandbox-mcp/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/newnol/sandbox-mcp-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/newnol/sandbox-mcp-bridge/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 > **Trust boundary:** Anyone with the bearer token can execute commands and read or change data inside the container. Use a dedicated sandbox without sensitive host mounts, credentials, or the Docker socket. The service is intended for trusted operators and clients, not as a hardened multi-tenant execution platform.
 
@@ -17,18 +17,20 @@ The project supplies an MCP server **inside its own Linux container**. It does n
 
 ## Quick start
 
+The GitHub repository is now `newnol/sandbox-mcp-bridge`. Existing deployments keep the same `ghcr.io/newnol/sandbox-mcp` image name, `sandbox-mcp` container name, token path, and named volumes. Use the updated script URLs below for new downloads.
+
 Requirements: Docker with a running daemon, `curl`, Bash, and access to GHCR. Linux, macOS, and WSL are the intended shell environments. Review downloaded scripts before executing them; the URLs below track the mutable `main` branch.
 
 **1. Run the published image** (no source checkout):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp/main/install.sh -o sandbox-mcp-install.sh && bash sandbox-mcp-install.sh
+curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp-bridge/main/install.sh -o sandbox-mcp-install.sh && bash sandbox-mcp-install.sh
 ```
 
 **2. Build the image from source** (also requires Git):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp/main/install-source.sh -o sandbox-mcp-source.sh && bash sandbox-mcp-source.sh
+curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp-bridge/main/install-source.sh -o sandbox-mcp-source.sh && bash sandbox-mcp-source.sh
 ```
 
 Choose one. Both start a container named `sandbox-mcp`, bind it to `127.0.0.1:8080`, generate a token once under `~/.sandbox-mcp/token` with restrictive permissions, and create named Docker volumes. They refuse to replace an existing container. To change the host port, set `SANDBOX_PORT=8081` before invoking Bash. `SANDBOX_BIND_HOST`, `SANDBOX_CONTAINER_NAME`, `SANDBOX_STATE_DIR` and `SANDBOX_IMAGE` are optional overrides; volume names remain shared, so separate instances need separate volume configuration.
@@ -47,7 +49,7 @@ To reinstall, explicitly remove the stopped container with `docker rm sandbox-mc
 When running the installer inside a cloud sandbox with HTTPS port forwarding, opt in to publishing on all IPv4 interfaces:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp/main/install.sh -o sandbox-mcp-install.sh
+curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp-bridge/main/install.sh -o sandbox-mcp-install.sh
 SANDBOX_BIND_HOST=0.0.0.0 bash sandbox-mcp-install.sh
 docker port sandbox-mcp
 ```
@@ -121,7 +123,7 @@ The denylist is not a security boundary. `/healthz` is unauthenticated. See [sec
 ## Development
 
 ```bash
-git clone https://github.com/newnol/sandbox-mcp.git
+git clone https://github.com/newnol/sandbox-mcp-bridge.git
 cd sandbox-mcp
 go test ./...
 go vet ./...
