@@ -130,7 +130,7 @@ jobs:
       SYFT_CHECK_FOR_APP_UPDATE: "false"
       GRYPE_CHECK_FOR_APP_UPDATE: "false"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Scan both architectures at the build digest
         shell: bash
         run: |
@@ -141,7 +141,7 @@ jobs:
           install_tool() {
             local name=$1 version=$2 checksum=$3 archive
             archive="${name}_${version}_linux_amd64.tar.gz"
-            curl -fsSL --retry 3 --max-time 120 \
+            curl -fsSL --proto "=https" --proto-redir "=https" --retry 3 --max-time 120 \
               "https://github.com/anchore/$name/releases/download/v$version/$archive" -o "$tools/$archive"
             (cd "$tools"; printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -)
             tar -xzf "$tools/$archive" -C "$tools" "$name"
@@ -162,7 +162,7 @@ jobs:
               --platform "linux/$arch" -q -o "syft-json=$sbom"
             jq -e --arg arch "$arch" '
               .source.metadata.architecture==$arch and
-              ([.artifacts[] | select(.type=="deb" and (.name|IN("libc6","dbus")))] | length == 2)
+              ([.artifacts[] | select(.type=="deb" and (.name|IN("libc6","dbus"))) | .name] | unique == ["dbus","libc6"])
             ' "$sbom" >/dev/null
             "$tools/grype" "sbom:$sbom" -o json > "$report"
             if ! bash scripts/check-release-scan.sh "$report"; then
@@ -173,7 +173,7 @@ jobs:
           exit "$blocked"
       - name: Keep scan evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ubuntu-image-audit
           path: release-audit
@@ -195,15 +195,15 @@ jobs:
       CANDIDATE_DIGEST: ${{ needs.docker.outputs.digest }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Stable image tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |

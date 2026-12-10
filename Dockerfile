@@ -23,10 +23,9 @@ FROM ubuntu:24.04 AS runtime
 # are not available, rather than publishing an older candidate.
 RUN apt-get update -o APT::Update::Error-Mode=any \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        bash ca-certificates curl wget git openssh-client \
-        python3 python3-pip nodejs npm \
-        ripgrep jq zip unzip tar xz-utils less procps \
-        build-essential pkg-config dbus libc6 libc-bin \
+        bash build-essential ca-certificates curl dbus git jq less libc-bin libc6 \
+        nodejs npm openssh-client pkg-config procps python3 python3-pip ripgrep \
+        tar unzip wget xz-utils zip \
     && for package_floor in libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 dbus=1.14.10-4ubuntu4.2; do \
         package="${package_floor%%=*}"; floor="${package_floor#*=}"; \
         installed="$(dpkg-query -W -f='${Version}' "$package")" || exit 1; \
