@@ -128,7 +128,7 @@ go vet ./...
 docker compose up -d --build
 ```
 
-Compose reads `SANDBOX_TOKEN` from the environment or `.env`. The shipped Compose file publishes port 8080 on all host interfaces; change its port binding to `127.0.0.1:8080:8080` for local-only access. The source installer builds in a temporary checkout, while volumes and token persist independently.
+Compose reads `SANDBOX_TOKEN` from the environment or `.env`. Compose defaults to `127.0.0.1:8080`. Set `SANDBOX_PORT` to change the host port; opt in to `SANDBOX_BIND_HOST=0.0.0.0` only behind restricted HTTPS ingress. The installer checks the new container and its published loopback port; run it on the Docker host or a local Docker Desktop context. Custom images must include curl and serve the same health response. The source installer builds in a temporary checkout, while volumes and token persist independently.
 
 ## Project status
 
