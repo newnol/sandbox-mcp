@@ -237,3 +237,38 @@ func TestMCPHealthz(t *testing.T) {
 		t.Errorf("healthz: got %d", resp.StatusCode)
 	}
 }
+
+func TestMCPAdvertisesBackgroundJobWorkflow(t *testing.T) {
+	ts, cfg := newTestServer(t)
+	session := connectClient(t, ts, cfg.Token)
+	init := session.InitializeResult()
+	if init == nil {
+		t.Fatal("missing initialize result")
+	}
+	for _, term := range []string{"background", "job_id", "get_command_output", "task_id", "running", "502", "do not automatically retry"} {
+		if !strings.Contains(init.Instructions, term) {
+			t.Errorf("initialize instructions missing %q", term)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"execute_command":    {"background", "job_id", "get_command_output"},
+		"get_command_output": {"job_id", "task_id", "running"},
+	}
+	for _, tool := range list.Tools {
+		for _, term := range want[tool.Name] {
+			if !strings.Contains(tool.Description, term) {
+				t.Errorf("%s description missing %q", tool.Name, term)
+			}
+		}
+		delete(want, tool.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing tools: %v", want)
+	}
+}

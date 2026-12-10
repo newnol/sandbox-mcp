@@ -24,6 +24,12 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap preserves optional HTTP capabilities such as SSE flushing through
+// http.ResponseController while keeping status logging on the outer writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
 // requestLogger peeks at the JSON-RPC method of each MCP request and records
 // remote, method and response status in the sandbox request log.
 func requestLogger(engine *sandbox.Engine, next http.Handler) http.Handler {

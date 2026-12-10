@@ -18,6 +18,14 @@ unset TOKEN
 
 The server uses stateless Streamable HTTP: it does not issue or require an `Mcp-Session-Id`. A GET to `/mcp` can return 405. An MCP client should perform its normal initialization and list the tools.
 
+## Run long jobs from an agent
+
+The Bridge includes these recommendations in its MCP initialization and tool descriptions. If your client does not use server instructions, add this snippet to the agent's project instructions:
+
+> Use foreground execution for quick commands only. For builds, installs or tests, call `execute_command` with `background: true`, an explicit `timeout_seconds`, and `cwd` or `env` if needed. Keep the returned `job_id`. Poll `get_command_output` with `task_id` equal to that ID and a short delay between polls. Stop when the status changes from `running`; only `succeeded` means success. If you get 502, 504 or a client timeout, do not automatically repeat a command with side effects. Check the job if you have its ID, otherwise verify the expected state without writing before deciding whether to retry.
+
+A background job uses a fresh shell and does not inherit a persistent `session_id`. Transport timeouts and `timeout_seconds` are separate. If a response is lost before the job ID arrives, there is no guarantee that the command did not run. Reconnect clients that cache server instructions or tool descriptions after the Bridge is upgraded.
+
 ## Lifecycle
 
 `docker logs sandbox-mcp` shows startup errors. `docker stop sandbox-mcp` stops the service; `docker start sandbox-mcp` restarts the same container. Remove a container only when you intend to recreate it. Workspace, artifact, and log volumes persist; process and shell state do not. Packages installed in the container layer survive a stop/start, but not container replacement.
