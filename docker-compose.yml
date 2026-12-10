@@ -9,7 +9,8 @@ services:
     container_name: sandbox-mcp
     init: true # reap zombies from PTY shells and background jobs
     ports:
-      - "8080:8080"
+      # Opt in to 0.0.0.0 only behind restricted HTTPS ingress.
+      - "${SANDBOX_BIND_HOST:-127.0.0.1}:${SANDBOX_PORT:-8080}:8080"
     environment:
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:?set SANDBOX_TOKEN in the environment or .env}
       # SANDBOX_DEFAULT_TIMEOUT: 2m
