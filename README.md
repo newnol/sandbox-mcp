@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp/main/install.sh 
 curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp/main/install-source.sh -o sandbox-mcp-source.sh && bash sandbox-mcp-source.sh
 ```
 
-Choose one. Both start a container named `sandbox-mcp`, bind it to `127.0.0.1:8080`, generate a token once under `~/.sandbox-mcp/token` with restrictive permissions, and create named Docker volumes. They refuse to replace an existing container. To change the host port, set `SANDBOX_PORT=8081` before invoking Bash. `SANDBOX_CONTAINER_NAME`, `SANDBOX_STATE_DIR` and `SANDBOX_IMAGE` are optional overrides; volume names remain shared, so separate instances need separate volume configuration.
+Choose one. Both start a container named `sandbox-mcp`, bind it to `127.0.0.1:8080`, generate a token once under `~/.sandbox-mcp/token` with restrictive permissions, and create named Docker volumes. They refuse to replace an existing container. To change the host port, set `SANDBOX_PORT=8081` before invoking Bash. `SANDBOX_BIND_HOST`, `SANDBOX_CONTAINER_NAME`, `SANDBOX_STATE_DIR` and `SANDBOX_IMAGE` are optional overrides; volume names remain shared, so separate instances need separate volume configuration.
 
 ```bash
 cat ~/.sandbox-mcp/token                # keep this secret
@@ -42,6 +42,20 @@ docker stop sandbox-mcp                 # start again: docker start sandbox-mcp
 
 To reinstall, explicitly remove the stopped container with `docker rm sandbox-mcp` and rerun the installer. Named volumes and the token file are retained. Removing volumes deletes their data. Installed system packages outside the volumes disappear when the container is removed.
 
+### Docker Sandbox Cloud
+
+When running the installer inside a cloud sandbox with HTTPS port forwarding, opt in to publishing on all IPv4 interfaces:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/newnol/sandbox-mcp/main/install.sh -o sandbox-mcp-install.sh
+SANDBOX_BIND_HOST=0.0.0.0 bash sandbox-mcp-install.sh
+docker port sandbox-mcp
+```
+
+Configure port 8080 in the cloud provider's ingress and use its HTTPS URL with the `/mcp` path and bearer token. Check `/healthz` on that URL first. Port publishing alone does not configure cloud ingress. Keep the token secret; anyone holding it can execute commands in the container. Do not expose plaintext HTTP publicly.
+
+For an existing installation, stop and remove the container before reinstalling; named volumes and the token persist, but the writable container layer does not.
+
 ## Connect an MCP client
 
 Configure a client supporting **Streamable HTTP** and static headers:
@@ -49,7 +63,7 @@ Configure a client supporting **Streamable HTTP** and static headers:
 - URL: `http://127.0.0.1:8080/mcp`
 - Header: `Authorization: Bearer <token from ~/.sandbox-mcp/token>`
 
-For a client running on another machine, `127.0.0.1` refers to that machine, not the sandbox host. Use an authenticated private tunnel or a correctly configured HTTPS reverse proxy; the installer only listens on loopback. Never expose plaintext HTTP publicly. Client syntax and header support vary by version; consult the client documentation.
+For a client running on another machine, `127.0.0.1` refers to that machine, not the sandbox host. Use an authenticated private tunnel or a correctly configured HTTPS reverse proxy; the installer defaults to loopback. Never expose plaintext HTTP publicly. Client syntax and header support vary by version; consult the client documentation.
 
 Example of a generic MCP configuration, if your client supports this schema:
 
@@ -84,7 +98,7 @@ See [usage and troubleshooting](docs/usage.md), [security](docs/security.md), an
 
 ## Configuration
 
-These are **server environment variables**. For the one-command installer, only `SANDBOX_PORT`, `SANDBOX_CONTAINER_NAME`, `SANDBOX_STATE_DIR`, and `SANDBOX_IMAGE` are forwarded as installer settings; configure other server variables in a custom Docker deployment or Compose file.
+These are **server environment variables**. For the one-command installer, only `SANDBOX_PORT`, `SANDBOX_BIND_HOST`, `SANDBOX_CONTAINER_NAME`, `SANDBOX_STATE_DIR`, and `SANDBOX_IMAGE` are forwarded as installer settings; configure other server variables in a custom Docker deployment or Compose file.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
