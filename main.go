@@ -64,8 +64,14 @@ func newRootHandler(cfg *config.Config, engine *sandbox.Engine, logger *slog.Log
 		Name:    "sandbox-mcp",
 		Version: sandbox.Version,
 	}, &mcp.ServerOptions{
-		Instructions: "A full Linux sandbox. Use execute_command (with session_id for a persistent terminal), filesystem tools and artifact tools to work inside it. The default working directory is /workspace.",
-		Logger:       logger,
+		Instructions: `Use this Linux workspace for commands, files and artifacts; the default working directory is /workspace.
+
+Run only quick commands in the foreground. For builds, installs, tests or commands that might outlast the client or proxy timeout, use execute_command with background=true and an explicit timeout_seconds appropriate to the job. Background jobs use a fresh shell; pass cwd and env explicitly instead of relying on session_id.
+
+Save the returned job_id and poll get_command_output with task_id set to that job_id, waiting 1–2 seconds between polls (back off for long jobs). Continue only while status is running. On succeeded, use the result; on failed, timeout or cancelled, report the outcome and output.
+
+An HTTP 502, 504 or client timeout does not prove the command did not run: do not automatically retry a command with side effects. If you have the job_id, use it to check status. If no job_id is known, verify the expected state with a read-only check before deciding whether to retry.`,
+		Logger: logger,
 	})
 	tools.Register(server, engine)
 

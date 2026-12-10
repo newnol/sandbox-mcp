@@ -22,18 +22,18 @@ func Register(s *mcp.Server, e *sandbox.Engine) {
 // ---------- Terminal ----------
 
 type execIn struct {
-	Command        string `json:"command" jsonschema:"command to execute in bash"`
-	SessionID      string `json:"session_id,omitempty" jsonschema:"optional persistent terminal session id; reuse to keep cwd/env across calls"`
-	Cwd            string `json:"cwd,omitempty" jsonschema:"working directory for one-shot (non-session) execution"`
+	Command        string   `json:"command" jsonschema:"command to execute in bash"`
+	SessionID      string   `json:"session_id,omitempty" jsonschema:"optional persistent terminal session id; reuse to keep cwd/env across calls"`
+	Cwd            string   `json:"cwd,omitempty" jsonschema:"working directory for one-shot (non-session) execution"`
 	Env            []string `json:"env,omitempty" jsonschema:"extra environment variables KEY=VALUE for one-shot execution"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"timeout in seconds; defaults to server default, capped at server max"`
-	Background     bool   `json:"background,omitempty" jsonschema:"run as a background job and return immediately with a job_id"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"timeout in seconds; defaults to server default, capped at server max"`
+	Background     bool     `json:"background,omitempty" jsonschema:"run as a background job and return immediately with a job_id"`
 }
 
 func registerTerminal(s *mcp.Server, e *sandbox.Engine) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "execute_command",
-		Description: "Execute a bash command in the sandbox. Default mode: fresh one-shot shell. Pass session_id to run inside a persistent interactive terminal whose working directory, environment variables and shell state survive across calls. Set background=true for long tasks (builds, compiles): returns a job_id immediately; poll with get_command_output. The working directory defaults to /workspace.",
+		Description: "Execute a bash command in the sandbox. Default mode: fresh one-shot shell. Pass session_id for a persistent terminal whose cwd/env survive across calls. For long commands (builds, installs, tests), set background=true to return a job_id without waiting; use get_command_output with task_id set to job_id. Background mode uses a fresh shell, so pass cwd and env directly. Default working directory: /workspace.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in execIn) (*mcp.CallToolResult, *sandbox.ExecOutput, error) {
 		out, err := e.Execute(sandbox.ExecInput{
 			Command: in.Command, SessionID: in.SessionID, Cwd: in.Cwd,
@@ -59,7 +59,7 @@ func registerTerminal(s *mcp.Server, e *sandbox.Engine) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_command_output",
-		Description: "Read the status and stdout/stderr of a background job (from execute_command with background=true) or a managed process (from start_process).",
+		Description: "Fetch the status and stdout/stderr of a background job or managed process. For a background job, set task_id to the job_id returned by execute_command. Poll with a short delay while status is running; a final status ends polling.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in taskOutIn) (*mcp.CallToolResult, *taskOutOut, error) {
 		ti, out, err := e.TaskOutput(in.TaskID, in.TailBytes)
 		if err != nil {
@@ -283,8 +283,8 @@ func registerArtifact(s *mcp.Server, e *sandbox.Engine) {
 		Path string `json:"path" jsonschema:"path of the file in the sandbox (relative paths resolve against the artifacts directory)"`
 	}
 	type downloadOut struct {
-		Path         string `json:"path"`
-		Size         int64  `json:"size"`
+		Path          string `json:"path"`
+		Size          int64  `json:"size"`
 		ContentBase64 string `json:"content_base64"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
